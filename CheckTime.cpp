@@ -50,11 +50,19 @@ void verifyBreakers(){
         if(!wavePanel.click(40+x,114+row*60)||wavePanel.dragging!=row)throw E_FAIL;
         wavePanel.dragging=-1;
     };
+    drag(4,296);
+    for(int i=0;i<3;i++){
+        if(!wavePanel.click(40+104*i+88,418)||wavePanel.dragging!=5+i||flight.bandGain[i]!=2)throw E_FAIL;
+        wavePanel.dragging=-1;
+    }
+    if(flight.variance!=1)throw E_FAIL;
+    wavePanel.click(280,470);
+    if(flight.variance!=.5f||flight.bandGain[0]!=1||flight.bandGain[1]!=1||flight.bandGain[2]!=1)throw E_FAIL;
     drag(0,296);drag(1,296);drag(2,0);drag(3,296);
     if(flight.height!=2.5f||flight.variation!=1||flight.frequency||flight.breaking!=1)throw E_FAIL;
     for(int i=0;i<450;i++)update(frameSeconds);
     if(scene.surf.z!=0)throw E_FAIL;
-    wavePanel.click(120,350);
+    wavePanel.click(120,470);
     if(scene.packet[0].w<=0)throw E_FAIL;
     float minStep=1,flatStep=1;
     auto wave=scene.packet[0];wave.x=4;
@@ -65,12 +73,12 @@ void verifyBreakers(){
         minStep=std::min(minStep,folded);flatStep=std::min(flatStep,rounded);
     }
     if(minStep>=0||flatStep<=0)throw E_FAIL;
-    wavePanel.click(280,350);
-    wavePanel.click(81,402);wavePanel.click(250,402);
+    wavePanel.click(280,470);
+    wavePanel.click(81,522);wavePanel.click(250,522);
     if(flight.lifeMode!=2||detail.automatic)throw E_FAIL;
-    wavePanel.click(81,402);wavePanel.click(250,402);
+    wavePanel.click(81,522);wavePanel.click(250,522);
     if(flight.lifeMode!=0||!detail.automatic)throw E_FAIL;
-    wavePanel.click(81,402);
+    wavePanel.click(81,522);
     wavePanel.toggle();
     if(wavePanel.mode!=WavePanel::Compact)throw E_FAIL;
     if(wavePanel.click(120,291))throw E_FAIL;
@@ -132,6 +140,7 @@ void verifyGuidedCamera(){
            fabsf(scene.pitch-flight.pathPitch+.14f)>.001f)throw E_FAIL;
         for(int i=0;i<60;i++)update(frameSeconds);
         if(fabsf(raised-flight.altitude)>.01f)throw E_FAIL;
+        if(mode!=0&&fabsf(scene.y-raised)>.01f)throw E_FAIL;
         flight.keys['Q']=true;
         for(int i=0;i<18;i++)update(frameSeconds);
         if(!flight.guided()||flight.altitude>raised-1)throw E_FAIL;
@@ -145,6 +154,73 @@ void verifyGuidedCamera(){
         flight=saved;scene=start;skyClock=sky;
     }
     puts("All three guided cameras passed pan, rise, hold, descent, recenter and takeover.");
+}
+void verifyCurrentAndControls(){
+    const Flight saved=flight;
+    const Scene start=scene;
+    const SkyClock sky=skyClock;
+    auto restore=[&](){scene=start;flight=saved;skyClock=sky;};
+    scene.width=1280;scene.height=720;
+    for(auto mode:{WavePanel::Compact,WavePanel::Full}){
+        flight.reset();
+        wavePanel.set(mode);
+        int y=int(wavePanel.cameraTop())+16;
+        auto choose=[&](int shot){
+            if(!wavePanel.click(65+78*(shot-1),y+26)||flight.cameraMode()!=shot)throw E_FAIL;
+        };
+        choose(4);choose(1);choose(3);choose(2);choose(4);
+        if(!wavePanel.click(140,y+65)||flight.rate()!=.25f)throw E_FAIL;
+        wavePanel.slider(268);
+        if(flight.rate()!=2)throw E_FAIL;
+    }
+    wavePanel.set(WavePanel::Hidden);
+    auto advance=[&](int rate,float swell){
+        restore();
+        flight.toggleTour();
+        flight.cameraRate=rate;
+        flight.bandGain[0]=swell;
+        for(int i=0;i<180;i++)update(frameSeconds);
+        return scene;
+    };
+    Scene slow=advance(0,1),fast=advance(7,1),calm=advance(0,0);
+    if(fabsf(fast.z)<2*fabsf(slow.z)||memcmp(slow.jellyPose,fast.jellyPose,sizeof slow.jellyPose)||
+       memcmp(slow.spectrum,fast.spectrum,sizeof slow.spectrum))throw E_FAIL;
+    auto lead=slow.jellyPose[HOME_JELLY],other=calm.jellyPose[HOME_JELLY];
+    float shift=hypotf(lead.x-other.x,lead.y-other.y);
+    if(!std::isfinite(shift)||shift<.02f||lead.w>.85f)throw E_FAIL;
+    printf("Camera controls and speed isolation passed. Swell changed the jellyfish trajectory by %.2f m in six seconds.\n",shift);
+    restore();
+}
+void verifyMix(){
+    Scene start=scene;
+    SkyClock savedSky=skyClock;
+    Flight saved=flight;
+    flight.frequency=0;
+    update(frameSeconds);
+    Scene baseline=scene;
+    flight.variance=0;
+    for(int j=0;j<240;j++)update(frameSeconds);
+    float before=0,after=0;
+    for(int i=0;i<LONG_COUNT;i++){
+        before+=baseline.spectrum[i].w*baseline.spectrum[i].w;
+        after+=scene.spectrum[i].w*scene.spectrum[i].w;
+    }
+    if(fabsf(before-after)>.001f||scene.spectrum[1].w>baseline.spectrum[1].w*.25f)throw E_FAIL;
+    flight.variance=1;
+    flight.bandGain[0]=0;flight.bandGain[1]=1.7f;flight.bandGain[2]=0;
+    for(int j=0;j<240;j++)update(frameSeconds);
+    for(int i=0;i<modes;i++){
+        float gain=i>=LONG_COUNT&&i<LONG_COUNT+CHOP_COUNT?1.7f:0.f;
+        if(fabsf(scene.spectrum[i].w-baseline.spectrum[i].w*gain)>.0001f)throw E_FAIL;
+    }
+    float lo=2,hi=0;
+    for(int i=0;i<600;i++){
+        float g=groupGain(5,0,i*.5f,1,0);
+        lo=std::min(lo,g);hi=std::max(hi,g);
+    }
+    if(lo<0||hi-lo<1||groupGain(1,2,3,0,0)!=1)throw E_FAIL;
+    scene=start;flight=saved;skyClock=savedSky;
+    puts("Wave variance, band isolation and long-wave energy passed.");
 }
 void verifyDetail(){
     Scene initial=scene;
@@ -210,8 +286,10 @@ void film(){
     }
     if(marinePreview){
         skyClock.hour=5.1;skyClock.running=false;
-        flight.height=scene.sea=.50f;flight.frequency=0;
+        flight.height=scene.sea=.85f;flight.frequency=0;
         flight.orbitJelly();detail.choose(7,false);
+        flight.variation=0;
+        flight.launch(true);
     }
     for(int i=0;i<fps*15;i++){
         if(marinePreview&&i==fps*9)flight.trackSchool();
@@ -284,6 +362,8 @@ int main(int argc,char** argv)try{
     verifyBreakers();
     verifyDetail();
     verifyGuidedCamera();
+    verifyMix();
+    verifyCurrentAndControls();
     if(argc>1){
         check(CoInitializeEx(nullptr,COINIT_MULTITHREADED));check(MFStartup(MF_VERSION));
         breakers=strcmp(argv[1],"--breakers")==0;

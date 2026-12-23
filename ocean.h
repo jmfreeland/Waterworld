@@ -93,7 +93,7 @@ public:
         check(dev->CreatePixelShader(g_sparkle,sizeof g_sparkle,nullptr,&sparkle));
         check(dev->CreatePixelShader(g_composite,sizeof g_composite,nullptr,&composite));
         D3D11_BLEND_DESC blend{};
-        blend.RenderTarget[0]={TRUE,D3D11_BLEND_ONE,D3D11_BLEND_ONE,D3D11_BLEND_OP_ADD,D3D11_BLEND_ONE,D3D11_BLEND_ZERO,D3D11_BLEND_OP_ADD,D3D11_COLOR_WRITE_ENABLE_ALL};
+        blend.RenderTarget[0]={TRUE,D3D11_BLEND_ONE,D3D11_BLEND_ONE,D3D11_BLEND_OP_ADD,D3D11_BLEND_ONE,D3D11_BLEND_ONE,D3D11_BLEND_OP_ADD,D3D11_COLOR_WRITE_ENABLE_ALL};
         check(dev->CreateBlendState(&blend,&add));
         D3D11_DEPTH_STENCIL_DESC depthState{};
         depthState.DepthEnable=TRUE;depthState.DepthFunc=D3D11_COMPARISON_LESS;
@@ -209,9 +209,10 @@ public:
             ctx->ClearRenderTargetView(medusae.target.Get(),black);
             ctx->RSSetViewports(1,&medusae.viewport);
             ctx->OMSetRenderTargets(1,medusae.target.GetAddressOf(),nullptr);
+            ctx->VSSetShaderResources(0,1,swell[current].view.GetAddressOf());
             ctx->VSSetShader(jelly.Get(),nullptr,0);
             ctx->PSSetShader(gel.Get(),nullptr,0);
-            ctx->DrawInstanced(JELLY_QUADS*6,25*3,0,0);
+            ctx->DrawInstanced(JELLY_QUADS*6,JELLY_COUNT,0,0);
             ctx->OMSetBlendState(nullptr,nullptr,~0u);
             ctx->OMSetRenderTargets(0,nullptr,nullptr);
             medusae.finish(ctx);

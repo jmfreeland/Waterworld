@@ -38,7 +38,11 @@ float3 displacement(float2 p,int start,int count,out float3 jac){
         disp+=float3(d.x*c*a,s*w.w,d.y*c*a);
         jac-=s*a*d.xyx*w.xyy;
     }
-    return disp;
+    float gain=groupGain(p.x,p.y,time,saturate(2*waveMix.x-1),start==0?0:1);
+    float dx=ddx(gain)/(start==0?LONG_STEP:CHOP_STEP);
+    float dz=ddy(gain)/(start==0?LONG_STEP:CHOP_STEP);
+    jac=lerp(float3(1,1,0),jac,gain)+float3(disp.x*dx,disp.z*dz,.5*(disp.x*dz+disp.z*dx));
+    return disp*gain;
 }
 float4 longField(float4 pos:SV_Position):SV_Target{
     float2 p=fieldPoint(pos.xy,LONG_STEP);
@@ -88,7 +92,7 @@ float4 fineField(float4 pos:SV_Position):SV_Target{
         sincos(dot(p,w.xy)+w.z,s,c);
         v+=float3(s,c*w.xy)*w.w;
     }
-    return float4(v,1);
+    return float4(v*groupGain(p.x,p.y,time,saturate(2*waveMix.x-1),2),1);
 }
 float4 sampleDisplacement(float2 p,float footprint){
     float d=length(p-eye.xz);

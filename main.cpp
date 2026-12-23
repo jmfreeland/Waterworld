@@ -70,6 +70,7 @@ const wchar_t* help=LR"(WASD   Fly horizontally      Q / E   Descend / ascend
 Shift   Boost      Ctrl   Slow      C   Cruise      P   Cinematic flight
 Drag   Look around      Wheel   Zoom      R   Reset camera
 O   Follow school      Y   Orbit jellyfish      Home   Restore guided view
+F5 / F6   Slower / faster camera (0.25x to 2x)
 On P / O / Y   Q / E hold altitude, drag to pan, WASD takes over
 Space   Send out a wave      H   Toggle bass rings
 L   Pause / run sky clock      N   Skip 12 hours
@@ -82,6 +83,7 @@ Up / Down   Sensitivity      Left / Right   Wave height
 5 / 6   Set size      7 / 8   Set frequency      9 / 0   Curl
 Tab   Show / hide wave overlay      F2   Full / mini sliders
 X   Send a set      Z   Reset waves
+F3 / F4   Less / more wave variance      F2   Swell, chop and ripples
 I   Marine life (Auto / Bright / Off)      U   Adaptive quality
 1 / 2 / 3 / 4   Lock 1 / 2 / 4 / 8 shading samples
 V   Vertical sync      F11   Full screen
@@ -135,8 +137,10 @@ LRESULT CALLBACK windowProc(HWND w,UINT m,WPARAM key,LPARAM l){
         case 'O':flight.trackSchool();break;
         case 'Y':flight.orbitJelly();break;
         case VK_HOME:if(flight.guided()){flight.clearView();scene.zoom=flight.orbit?1.12f:flight.tracking?.82f:1.08f;}break;
-        case 'C':flight.orbit=flight.tracking=flight.tour=false;flight.cruise=!flight.cruise;break;
-        case 'P':flight.tracking=flight.cruise=false;flight.tourTime=0;flight.tour=!flight.tour;break;
+        case 'C':flight.toggleCruise();break;
+        case 'P':flight.toggleTour();break;
+        case VK_F5:flight.changeRate(-1);break;
+        case VK_F6:flight.changeRate(1);break;
         case VK_SPACE:flight.pulse(1.45f);break;
         case VK_OEM_COMMA:response=std::max(0,response-5);break;
         case VK_OEM_PERIOD:response=std::min(100,response+5);break;
@@ -150,6 +154,8 @@ LRESULT CALLBACK windowProc(HWND w,UINT m,WPARAM key,LPARAM l){
         case '8':flight.adjustFrequency(1);break;
         case '9':flight.breaking=std::max(0.f,roundf(flight.breaking*20-1)/20);break;
         case '0':flight.breaking=std::min(1.f,flight.breaking+.05f);break;
+        case VK_F3:case VK_F4:
+            flight.variance=.05f*std::clamp(int(roundf(flight.variance*20))+(key==VK_F3?-1:1),0,20);break;
         case 'X':flight.launch(true);break;
         case 'Z':flight.resetWaves();break;
         case VK_TAB:case VK_F2:
@@ -278,9 +284,10 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR args,int show)try{
         if(strstr(args,"high")){flight.altitude=39;scene.pitch=.75f;}
         if(strstr(args,"aerial")){flight.altitude=240;scene.pitch=1.565f;scene.zoom=.56f;}
         if(strstr(args,"oblique")){flight.altitude=184;scene.pitch=.65f;scene.zoom=.81f;}
-        if(strstr(args,"low"))flight.altitude=.86f;
+        if(strstr(args," low"))flight.altitude=.86f;
         if(strstr(args,"pulse")){flight.pulse(1.45f);scene.pulses[0].z=.9f;}
         if(const char* v=strstr(args,"curl="))scene.surf.x=flight.breaking=std::clamp(float(atof(v+5)),0.f,1.f);
+        if(const char* v=strstr(args,"variance="))scene.waveMix.x=flight.variance=std::clamp(float(atof(v+9)),0.f,1.f);
         if(const char* v=strstr(args,"height="))scene.sea=flight.height=std::clamp(float(atof(v+7)),.1f,2.5f);
         if(const char* v=strstr(args,"set=")){
             flight.variation=1;flight.launch(true);
@@ -290,7 +297,8 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR args,int show)try{
         if(strstr(args,"mini"))wavePanel.set(WavePanel::Compact);
         if(strstr(args,"side")){scene.x=25;scene.yaw=-.85f;scene.pitch=.028f;}
         if(strstr(args,"fly")){flight.keys['W']=flight.keys['D']=flight.keys['E']=true;}
-        if(strstr(args,"tour"))flight.tour=true;
+        if(strstr(args,"tour"))flight.toggleTour();
+        if(const char* rate=strstr(args,"camera="))flight.cameraRate=std::clamp(int(roundf(float(atof(rate+7))*4))-1,0,7);
         if(!adaptive)detail.choose(bench&&!strstr(args,"ultra")?1:7,false);
         if(strstr(args,"stress")){flight.variation=1;flight.breaking=1;flight.launch(true);flight.frequency=4;}
     }
@@ -328,6 +336,15 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR args,int show)try{
         auto now=Clock::now();
         float dt=std::chrono::duration<float>(now-last).count();last=now;
         update(test?.033f:std::min(.1f,dt));
+        // Fixed camera, identical animals, one long swell at a chosen height.
+        // CheckImmersion compares these captures with and without marine life.
+        if(test)if(const char* level=strstr(args,"swell=")){
+            scene.y=4;scene.pitch=.95f;scene.yaw=-.64f;scene.zoom=1.05f;
+            scene.x=scene.jellyPose[HOME_JELLY].x-3.1f*sinf(scene.yaw);
+            scene.z=scene.jellyPose[HOME_JELLY].y-3.1f*cosf(scene.yaw);
+            for(auto& w:scene.spectrum)w.w=0;
+            scene.spectrum[0]={0,.065f,tau*.25f-.065f*scene.jellyPose[HOME_JELLY].y,float(atof(level+6))};
+        }
         if(adaptive)meter.begin(ctx.Get());
         ocean.draw(target.Get());
         if(adaptive)meter.end(ctx.Get());

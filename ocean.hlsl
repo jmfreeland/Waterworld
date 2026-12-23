@@ -17,7 +17,9 @@ cbuffer Scene {
     float4 pulses[8];
     float2 previousEye;
     float panelHeight, padding;
+    float4 waveMix;
     float4 spectrum[LONG_COUNT+CHOP_COUNT+FINE_COUNT];
+    float4 jellyPose[JELLY_COUNT],jellyAxis[JELLY_COUNT],jellyWake[JELLY_COUNT];
 }
 Texture2D<float4> swell:register(t0);
 Texture2D<float4> ripples:register(t1);
@@ -138,7 +140,7 @@ Fragment grid(uint id:SV_VertexID){
     f.pos=project(f.relative);
     return f;
 }
-float3 shade(float2 p,float footprint,float3 r,float4 ring,float2 breaker){
+float3 shade(float2 p,float footprint,float3 r,float4 ring,float2 breaker,float3 relative){
     float distanceXZ=length(p-eye.xz);
     float lod=mip(footprint,CHOP_STEP);
     float4 field=sampleDisplacement(p,footprint);
@@ -201,7 +203,7 @@ float3 shade(float2 p,float footprint,float3 r,float4 ring,float2 breaker){
         (skyFill*.54+lerp(float3(.31,.33,.38),float3(.014,.031,.055),night)+
          lightColor()*direct*(.38+.4*saturate(dot(n,sun)))*lerp(1,.19,night));
     white*=lerp(1,.57+.32*lace+.48*turb,froth);
-    c+=subsurfaceLife(p+field.xz,r,n,footprint)*(1-fres)*(.66+.34*saturate(-r.y));
+    c+=subsurfaceLife(relative,r,n,footprint)*(1-fres)*(.66+.34*saturate(-r.y));
     c=lerp(c,white,foam);
     float glow=field.w*field.w*(.12+energy*.58)*turb+abs(ring.w)*(.02+2.1*pow(turb,3));
     c+=float3(.002,.76,1)*glow*(night+.028);
@@ -214,7 +216,7 @@ float4 water(Fragment f):SV_Target{
     float3 r=normalize(f.relative),c=0;
     [loop]for(int i=0;i<(int)samples;i++){
         float2 jitter=samples==1?0:frac(float2(.754878,.56984)*(i+1))-.5;
-        c+=shade(f.material+dx*jitter.x+dy*jitter.y,footprint,r,f.ring,f.breaker);
+        c+=shade(f.material+dx*jitter.x+dy*jitter.y,footprint,r,f.ring,f.breaker,f.relative);
     }
     float3 horizon=dome.SampleLevel(domeSampler,skyUv(float3(r.x,.005,r.z)),3).rgb;
     float distanceEye=length(f.relative);
@@ -296,7 +298,7 @@ float4 composite(float4 pos:SV_Position):SV_Target{
         if(edge<15){
             color.rgb*=1-.24*exp(-max(edge,0)*.24)*saturate((15-edge)*.25);
             if(edge<1){
-                float3 ink=panel.SampleLevel(edgeSampler,p/float2(344,429),0).rgb;
+                float3 ink=panel.SampleLevel(edgeSampler,p/float2(344,PANEL_HEIGHT),0).rgb;
                 float3 blur=hdr.SampleLevel(edgeSampler,uv,4).rgb;
                 float3 glass=float3(.019,.048,.079)+.155*sqrt(saturate(blur));
                 glass+=float3(.027,.054,.06)*(1-saturate(p.y/panelHeight));

@@ -1,5 +1,5 @@
-// The mesh is projected onto the interface with air, using its own depth at
-// each vertex. A compressed map gives most texels to the nearest few metres.
+// Project a submerged world-space mesh through a calm reference plane.
+// The actual waves change the optical path and visibility, never the anchor.
 Texture2D<float4> gelMap:register(t10);
 float2 jellyMap(float2 q){
     float2 u=abs(q)/1.65;
@@ -11,44 +11,34 @@ struct GelVertex {
     float3 V:TEXCOORD0;
     centroid float4 data:TEXCOORD1; // angular or transverse coordinate, length, tint, light
     nointerpolation float part:TEXCOORD2;
+    float depth:TEXCOORD3;
 };
 GelVertex jelly(uint id:SV_VertexID,uint instance:SV_InstanceID){
     GelVertex o=(GelVertex)0;
     o.pos=float4(0,0,-1,1);
-    uint member=instance/25,cellIndex=instance%25;
-    float2 cellID=float2(cellIndex%5,cellIndex/5)-2+floor(eye.xz/24+.5);
-    float2 key=cellID+float2(1.27,3.81);
-    float seed=hash(key),a=hash(key+9.2),b=hash(key+4.1),c=hash(key+21.3);
-    float2 center=cellID*24,position,dir;
-    float phase,scale,light,deepLayer;
-    float turn=seed*tau+time*(.026+.012*b);
-    float2 axis=heading(turn);
-    phase=time*(1.76+a*.58)+tau*c;
-    position=center+float2(6,-2)+9*axis+float2(sin(.12*time+b*17),cos(.14*time+a*9))*.92;
-    // One resident jelly drifts across the first low pass.
-    if(all(cellID==0))position=float2(JELLY_X(time),JELLY_Z(time));
-    dir=normalize(rightOf(axis)+heading(.16*time+c)*.35);
-    if(all(cellID==0))dir=normalize(float2(.7*cos(time*.115),.5*cos(time*.084))+.08);
-    scale=.90+.56*b;
-    light=.63+.27*sin(phase-.4)+.15*mid;
-    deepLayer=seed>.70&&any(cellID!=0)?1:0;
-    // Smaller medusae ride the same current at different depths.
-    if(member!=0){
-        float drift=time*.097+tau*seed;
-        float side=member==1?1:-1;
-        position+=float2(side*(3.8+.9*cos(drift)),side*(-2.5+.83*sin(drift)));
-        dir=normalize(dir+side*.66*heading(drift));
-        phase+=member*2.23+sin(drift);
-        light=(.48+.22*sin(phase-.4)+.10*mid);
-        scale*=member==1?.63:.81;
-        deepLayer=member==1?0:1;
-        seed=frac(seed+.38*member);
-    }
-
+    float4 pose=jellyPose[instance],facing=jellyAxis[instance],wake=jellyWake[instance];
+    float2 dir=facing.xy,position=pose.xy;
+    // Select the nearest copy of each persistent tracer. The seam stays
+    // outside the 30 m optical range, even during fast flight.
+    position+=120*round((eye.xz-position)/120);
+    float phase=facing.z,tint=facing.w,scale=pose.w;
+    float light=(.58+.21*sin(phase-.4)+.12*mid)*(.92+.32*scale);
     float dist=length(position-eye.xz);
     if(dist>=30)return o;
-    float depth=scale*.76+.14+.74*deepLayer+.085*sin(phase*.56);
-    float3 axis3=normalize(float3(dir.x,.59+.30*sin(.41*time+seed*tau),dir.y));
+    // Use the same broad flow across the animal, including the horizontal part
+    // of the orbital motion. The body moves less than the surface above it.
+    float2 material=position;
+    [unroll]for(int step=0;step<2;step++)
+        material=position-sampleDisplacement(material,2.4).xz;
+    float3 flow=sampleDisplacement(material,2.4).xyz;
+    float depth=pose.z;
+    depth-=.14*flow.y*rsqrt(1+flow.y*flow.y*.58);
+    // Ease downward under deep troughs. Soft clearance avoids a visibility
+    // threshold and preserves the complete bell and attached strands.
+    float need=.85*scale-flow.y-depth;
+    depth+=.5*(need+sqrt(need*need+.32));
+    float tilt=1.19-.93*min(.82,length(wake.zw))+.18*sin(.41*time+tint*tau);
+    float3 axis3=normalize(float3(dir.x,tilt,dir.y));
     float3 lateral=float3(-dir.y,0,dir.x);
     float3 vertical=cross(lateral,axis3);
     float pulse=sin(phase);
@@ -88,8 +78,12 @@ GelVertex jelly(uint id:SV_VertexID,uint instance:SV_InstanceID){
         local=axis3*(shift-s*(.87+.09*sin(phase-s)))+radial*reach;
         local+=lateral*t*(.23*sin(4*s-phase)+.12*sin(7*s-.71*phase+angle));
         local+=vertical*t*(.15*cos(sway)-.35*s);
+        // The tip follows older water velocity while the base follows the
+        // bell. Bending reverses gradually when the current turns.
+        float2 past=lerp(wake.zw,wake.xy,t);
+        local.xz+=t*t*(.85*(past-wake.zw)-.64*past);
         // Frilled oral arms spiral inside the outer ring of fine filaments.
-        float halfWidth=arm?.065+.023*sin(32*s+angle-phase):.013+.003*cos(angle*3);
+        float halfWidth=arm?.065+.023*sin(32*s+angle-phase):.016+.003*cos(angle*3);
         float3 across=arm?normalize(radial+.53*sin(24*s-phase)*cross(axis3,radial)):radial;
         if(!arm){
             float3 view=normalize(float3(eye.x-position.x,max(.85,eye.y)+depth,eye.z-position.y));
@@ -103,7 +97,12 @@ GelVertex jelly(uint id:SV_VertexID,uint instance:SV_InstanceID){
     // Solve Snell's law for the horizontal distance to the surface hit.
     float2 delta=position-eye.xz+local.xz*scale;
     float z=max(.08,depth-scale*local.y);
-    float h=max(.75,eye.y);
+    // A passing ripple focuses light on the near side of the bell.
+    float3 incident=sampleDisplacement(eye.xz+delta+sun.xz*.52,.35).xyz;
+    float shimmer=cos(11*incident.x+5*incident.z+.8*time);
+    light*=1.24+.14*shimmer+.10*dot(o.N,normalize(float3(flow.x,.8,flow.z)));
+    o.depth=z;
+    float h=max(.65,eye.y);
     float d=max(.0001,length(delta));
     float x=d*h/(h+.751*z);
     [unroll]for(int j=0;j<3;j++){
@@ -113,7 +112,7 @@ GelVertex jelly(uint id:SV_VertexID,uint instance:SV_InstanceID){
     float2 hit=delta*(x/d);
     o.V=normalize(float3(hit.x-delta.x,z,hit.y-delta.y));
     o.pos=float4(jellyMap(hit)*float2(1,-1),0,1);
-    o.data=float4(uv,frac(seed+.19*c),light*exp(-.43*z)*(1-smoothstep(25,30,dist)));
+    o.data=float4(uv,tint,light*(1-smoothstep(25,30,dist)));
     return o;
 }
 float4 gel(GelVertex f):SV_Target{
@@ -139,5 +138,8 @@ float4 gel(GelVertex f):SV_Target{
             lerp(pigment,edge,.36)*(.10+.59*core);
         color*=strand;
     }
-    return float4(color*f.data.w,0);
+    color*=f.data.w;
+    // Accumulate the first depth moment in alpha. It survives additive
+    // blending of translucent parts, multisampling and mip filtering.
+    return float4(color,f.depth*dot(color,float3(.333333,.333333,.333333)));
 }

@@ -10,7 +10,11 @@ For a hands-free flight press **P**, **B**, then **F11**. The camera climbs from
 
 ## Moving the camera during a shot
 
-Choose **P** for the flyover, **O** to follow the school or **Y** for a close orbit around a jellyfish. O and Y return to the area near the starting point. All three modes let you reframe the shot while the route continues.
+The compact and expanded panels both show four camera buttons. Click **Tour (P)** for the flyover, **Cruise (C)** to steer forward, **Fish (O)** to follow the school or **Jelly (Y)** to orbit a drifting jellyfish. The active button lights up. Click it again to stop. **Tab** hides or restores the panel.
+
+Drag **Camera speed** or tap **F5 / F6** to slow down or speed up in 0.25x steps from 0.25x to 2x. For a slow flyover try **P**, then **F5** twice for 0.50x. This changes the flight and orbit speeds. In Fish mode it adjusts the climb and descent while the heading follows the school. Animal motion, wave timing and the sky clock stay independent.
+
+![Camera controls](Camera.png)
 
 | Input | During P, O or Y |
 |---|---|
@@ -20,7 +24,7 @@ Choose **P** for the flyover, **O** to follow the school or **Y** for a close or
 | Home | Recenter the view and resume automatic height and default zoom |
 | WASD | Take over manual flight |
 
-In the two marine views, the camera adjusts its pitch as you climb to keep the subject in view. In forward cruise (C), dragging still steers the flight.
+The two marine cameras adjust pitch as you climb to keep the subject in view. They hold height relative to mean sea level through ordinary chop and lift for clearance over large crests. In forward cruise (C), dragging still steers the flight.
 
 ## After dark
 
@@ -30,9 +34,9 @@ For a first look, press **N** soon after launch to skip to the early morning, **
 
 ![Moonlit shoal and drifting jellyfish](MarineLife.png)
 
-Fish turn in schools. Groups of jellyfish drift past at two depths, with independently pulsing bells and trailing filaments. Midrange audio adds a little light to the jellyfish and high frequencies brighten the fish. The Auto setting keeps the glow faint in daylight. Use **I** for Bright, Off and back to Auto.
+Fish turn in schools. Groups of jellyfish drift at different depths, with independently pulsing bells and trailing filaments. Midrange audio adds a little light to the jellyfish and high frequencies brighten the fish. The Auto setting keeps the glow faint in daylight. Use **I** for Bright, Off and back to Auto.
 
-The GPU draws fish in two underwater layers. Each jellyfish has a curved 3D bell, four frilled oral arms and twenty trailing filaments. The renderer projects the mesh through the water surface using each vertex's depth, then applies local wave refraction, reflections and foam. It uses 4x multisampling for the jellyfish when available. The camera stays above water.
+The GPU draws fish in two underwater layers. Each jellyfish has a curved 3D bell, four frilled oral arms and twenty trailing filaments. Each jellyfish carries its own position, velocity and heading. Groups travel in a shared current driven by wind, eddies and the long-wave spectrum. Wave motion weakens with depth. The bell responds first and the tentacles trail the turn. The current is procedural and the population repeats over a 120 m area. The renderer bends the view through moving ripples and spreads light across the surface above the animals. Water depth, foam and reflections affect visibility. Thick crests can obscure them. This is an optical approximation with 4x multisampling for jellyfish where supported. The camera stays above water.
 
 ## Wave sets and breakers
 
@@ -40,14 +44,31 @@ The compact overlay opens at launch. Drag any of its four sliders or click Send 
 
 ![Sea state controls](SeaState.png)
 
+### Mixing wave sizes
+
+Open **F2** to change **Wave variance**. At 50% the original mix plays. Turn it down to concentrate energy in a narrower range of wavelengths and soften short waves. Turn it up for patches of tall and small waves moving through one another at different speeds. Separate sliders set the contribution of each band between 0% and 200%.
+
+| Band | Wavelength |
+|---|---|
+| Swell | 5.2 to 66 m |
+| Chop | 1.22 to 5.2 m |
+| Ripples | 26.5 cm to 1.22 m |
+
+Try 85% variance, 125% swell, 80% chop and 110% ripples for big rolls with a fine texture. Lower the automatic set frequency to see the changing background more clearly. The controls ease into place while the existing wave phases keep running.
+
+![Low and high variance from the same position](WaveMix.png)
+
+### Shortcuts
+
 | Input | Effect |
 |---|---|
 | Left / Right | Adjust background wave height from 0.1x to 2.5x. Storm winds also affect the baseline |
 | 5 / 6 | Adjust the size of future sets. Zero suppresses automatic sets. X still sends a smaller wave |
 | 7 / 8 | Change the typical gap between automatic sets. Choose off, 70, 40, 24 or 14 seconds |
 | 9 / 0 | Soften or increase the forward curl, whitecaps and spray |
+| F3 / F4 | Lower or raise wave variance by 5 percentage points |
 | X | Send a large set. A six-second cooldown applies after each launch |
-| Z | Reset the four controls and clear incoming sets |
+| Z | Reset the wave controls, including the size mix, and clear incoming sets |
 
 Automatic sets start after about nine seconds with default settings. The timing, direction, wavelength and amplitude vary. For a large breaker, try 1x height with set size and curl at 100%, then press X. For gentle rolling water, lower the height to 0.5x, disable automatic sets and reduce curl.
 
@@ -141,13 +162,15 @@ Start-Process .\Waterworld.exe -ArgumentList '--test night tour bench' -Wait -Wi
 Start-Process .\Waterworld.exe -ArgumentList '--test night tour bench ultra' -Wait -WindowStyle Hidden
 ```
 
-Run **build.cmd waves** to build Waterworld-Waves.exe alongside a running copy of Waterworld.exe. Both **build.cmd waves** and **build.cmd check** compile the optional Windows Media Foundation test utility. Run **build\CheckTime.exe** for a 1,800-frame comparison of wave and camera state across two clock speeds. The checks also exercise guided camera adjustments, quality control, panel input, set scheduling, camera response and the folding crest profile. Use **--marine** to regenerate and verify MarineLife.mp4. Use **--breakers** to regenerate and verify Breakers.mp4. The **--film** option replaces Evening.mp4 with a silent 720p preview and verifies decoding. Use **--verify** to check an existing video. The test utility is separate from the standalone app.
+Run **build.cmd waves** to build Waterworld-Waves.exe alongside a running copy of Waterworld.exe. Both **build.cmd waves** and **build.cmd check** compile the optional Windows Media Foundation test utility. Run **build\CheckTime.exe** for a 1,800-frame comparison of wave and camera state across two clock speeds. The checks also exercise camera buttons, speed isolation, current response, guided camera adjustments, quality control, panel input, set scheduling, camera response and the folding crest profile. Use **--marine** to regenerate and verify MarineLife.mp4. Use **--breakers** to regenerate and verify Breakers.mp4. The **--film** option replaces Evening.mp4 with a silent 720p preview and verifies decoding. Use **--verify** to check an existing video. The test utility is separate from the standalone app.
 
-For a jellyfish close-up use **--test quiet night orbit height=0.4**. Add **alt=1 turn=9** to set a one-metre camera height and start nine seconds into the orbit.
+Use **--test quiet night orbit mini camera=0.5** to preview the camera controls. Add **variance=0** or **variance=1** to a test render to compare the endpoints of the wave mix. For a jellyfish close-up use **--test quiet night orbit height=0.4**. Add **alt=1 turn=9** to set a one-metre camera height and start nine seconds into the orbit.
 
 For a crest still use **--test quiet set=3.05 curl=1 side hour=16.85**. The set value is the age in seconds at the start of the test. For stills, **--test hour=18.4 age=22 fog** sets a fixed solar hour, advances weather by 22 seconds and uses thick mist. **--test cycle** runs the sky at one minute per day.
 
 Run **node CheckTiling.cjs** to check the overhead image for repeated wave patterns on both axes at 192 m. Use **--test quiet aerial noon** for the 240 m view or **--test quiet oblique** for the 184 m view. Pass **preview** to build.cmd to compile build\Waterworld.exe while the main executable is in use.
+
+Run **node CheckImmersion.cjs** to compare matched renders of the same jellyfish and camera under five different water levels. The test checks vertical drift of the glow and attenuation through deeper water, plus visibility in a deep trough.
 
 Run **node CheckAudio.cjs** after building to compare night renders at 4.95 seconds. This checks that the simulated input at zero mix matches silence and that the default mix has a smaller impact than full strength. Node is only needed for this check. The test replaces preview.bmp.
 

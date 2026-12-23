@@ -46,3 +46,17 @@ RESULT packetProfile(float u,float v,PACK shape,float curl){
 #undef MAKE_PROFILE
 #undef RESULT
 #undef PACK
+
+// Moving envelopes modulate each size band independently. The two longer
+// bands are evaluated here on both CPU (eye clearance) and GPU (surface).
+float groupGain(float x,float z,float t,float intensity,int band){
+    if(intensity<=0.f)return 1.f;
+    float scale=band==0?1.f:(band==1?2.7f:5.1f);
+    float phase=2.31f*band;
+    float travel=t*sqrt(scale);
+    float groups=.46f*sin((.031f*x+.057f*z)*scale-.22f*travel+phase)
+                +.33f*sin((-.069f*x+.035f*z)*scale-.263f*travel+1.7f+phase)
+                +.21f*cos((.083f*x+.019f*z)*scale-.196f*travel-phase);
+    float spread=intensity*(band==0?.94f:.76f);
+    return (1.f+spread*groups)/sqrt(1.f+.183f*spread*spread);
+}

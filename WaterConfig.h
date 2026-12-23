@@ -10,8 +10,9 @@
 #define SET_SLOTS 3
 // Heading in radians for the home school and its tracking camera.
 #define SCHOOL_ANGLE(t) (1.38f-(t)*.173f)
-#define JELLY_X(t) (-2.6f+3.f*sin((t)*.115f))
-#define JELLY_Z(t) (6.6f+2.6f*sin((t)*.084f))
+#define JELLY_COUNT 75
+#define HOME_JELLY 36
+#define PANEL_HEIGHT 657
 #define BELL_COLS 96
 #define BELL_ROWS 24
 #define ARM_STEPS 48

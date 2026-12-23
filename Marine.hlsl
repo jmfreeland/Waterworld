@@ -74,27 +74,58 @@ float3 lanternFish(float2 p,float phase,float tint){
 float4 radiance(Swimmer f):SV_Target{
     return float4(lanternFish(f.p,f.data.x,f.data.y)*f.brightness,0);
 }
-float3 subsurfaceLife(float2 p,float3 r,float3 n,float footprint){
-    float2 here=p-shoalOrigin();
-    if(life<=0||dot(here,here)>31*31)return 0;
-    // Snell refraction, with capillary normals softened over the light path.
-    float3 ray=refract(r,normalize(lerp(float3(0,1,0),n,.52)),.751);
-    float2 slope=ray.xz/max(.48,-ray.y);
-    float2 uv=here/shoalSpan+.5;
-    float lod=log2(max(1,footprint*24));
-    float2 nearUV=(uv+.46*slope/shoalSpan)*float2(.5,1);
-    float2 farUV=(uv+1.32*slope/shoalSpan)*float2(.5,1)+float2(.5,0);
+// Sample by the viewing ray through mean sea level. Sampling at the position
+// of the moving triangle instead would attach the animal to each passing crest.
+float3 subsurfaceLife(float3 relative,float3 r,float3 n,float footprint){
+    if(life<=0||r.y>=0)return 0;
+    float surfaceY=relative.y+eye.y;
+    float2 anchor=max(.65,eye.y)*r.xz/max(.001,-r.y);
+    if(dot(anchor,anchor)>31*31)return 0;
+    float2 flatRay=.751*r.xz*rsqrt(max(.4,1-.751*.751*dot(r.xz,r.xz)));
+    float3 ray=refract(r,normalize(lerp(float3(0,1,0),n,.48)),.751);
+    float2 bend=ray.xz/max(.48,-ray.y)-flatRay;
+    // Keep some lensing from short ripples, with a finite displacement
+    // even at the lip of a breaker. Longer paths scatter the fine detail.
+    bend*=.87*rsqrt(1+14*dot(bend,bend));
+    float travel=1/max(.48,-ray.y);
+    float extra=max(0,surfaceY)*travel;
+    // Refract toward the actual interface, allowing only part of its
+    // displacement to reach the image. Steep faces scatter the rest.
+    float2 parallax=surfaceY*(flatRay-r.xz/max(.35,-r.y));
+    float2 offset=anchor+bend+.08*parallax*rsqrt(1+dot(parallax,parallax));
+    float2 jellyUV=.5+.5*jellyMap(offset);
+    float lens=1024*.26*rsqrt(1.65*1.65+dot(offset,offset)*.5);
+    float blur=max(footprint,.006+.015*length(n.xz)+.008*extra*extra);
+    float lodJ=log2(max(1,blur*lens));
+    float4 animal=gelMap.SampleLevel(edgeSampler,jellyUV,lodJ);
+    float4 halo=gelMap.SampleLevel(edgeSampler,jellyUV,max(lodJ,log2(max(1,.29*lens))));
+    animal+=.50*halo;
+    float depth=animal.a/max(.00001,dot(animal.rgb,float3(.333333,.333333,.333333)));
+    float waterColumn=depth+surfaceY;
+    float path=(.24+.5*(waterColumn+sqrt(.14+waterColumn*waterColumn)))*travel;
+    float3 transmission=exp(-float3(.43,.295,.31)*path-.035*extra*extra);
+    float3 glow=animal.rgb*transmission;
+    // A small volume of scattered light survives even as the cap blurs.
+    glow+=halo.rgb*float3(.035,.11,.14)*exp(-.21*path);
+
+    // Diffuse light reaches a larger moving patch of the interface. Its
+    // highlights belong to the waves, separate from the submerged mesh.
+    float3 pool=gelMap.SampleLevel(edgeSampler,jellyUV,log2(max(2,.74*lens))).rgb;
+    float slopeLight=saturate(.55+.38*dot(n.xz,float2(1.3,-2.5)));
+    float sparkle=pow(saturate(dot(n,normalize(float3(.17,1,-.24)))),54);
+    glow+=pool*float3(.22,.54,.59)*(.12+.58*slopeLight+.96*sparkle)*exp(-.46*extra);
+
+    // The two schools also occupy fixed depths. Reduce their visibility
+    // when the moving waterline crosses a layer or a crest passes in front.
+    float2 uv=(eye.xz-shoalOrigin()+anchor)/shoalSpan+.5;
+    float lod=log2(max(1,blur*24));
+    float2 nearUV=(uv+(.91*flatRay+bend*.58)/shoalSpan)*float2(.5,1);
+    float2 farUV=(uv+(1.92*flatRay+bend*.95)/shoalSpan)*float2(.5,1)+float2(.5,0);
     float3 nearGlow=plankton.SampleLevel(edgeSampler,nearUV,lod).rgb;
     float3 farGlow=plankton.SampleLevel(edgeSampler,farUV,lod+.78).rgb;
     float3 scattered=plankton.SampleLevel(edgeSampler,nearUV,lod+3.9).rgb;
-    // Bend the projected mesh by the local slope relative to flat water.
-    float2 flatRay=.751*r.xz*rsqrt(max(.4,1-.751*.751*dot(r.xz,r.xz)));
-    float2 offset=p-eye.xz+.29*(slope-flatRay);
-    float2 jellyUV=.5+.5*jellyMap(offset);
-    float lens=1024*.26*rsqrt(1.65*1.65+dot(offset,offset)*.5);
-    float mipJelly=log2(max(1,footprint*lens));
-    float3 glow=gelMap.SampleLevel(edgeSampler,jellyUV,mipJelly).rgb;
-    glow+=.58*gelMap.SampleLevel(edgeSampler,jellyUV,max(mipJelly,log2(max(1,.30*lens)))).rgb;
-    return life*(glow+nearGlow+farGlow*float3(.26,.54,.78)+scattered*.94)
-        *(1-smoothstep(26,31,length(here)))*(1-.42*storm);
+    float3 fish=(nearGlow+scattered*.94)*smoothstep(0,.45,.91+surfaceY);
+    fish+=farGlow*float3(.26,.54,.78)*smoothstep(0,.45,1.92+surfaceY);
+    fish*=exp(-.52*extra-.08*extra*extra);
+    return life*(glow+fish)*(1-smoothstep(26,31,length(anchor)))*(1-.42*storm);
 }
