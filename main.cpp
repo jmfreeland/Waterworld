@@ -13,6 +13,8 @@ using Microsoft::WRL::ComPtr;
 extern "C" __declspec(dllexport) DWORD NvOptimusEnablement=1;
 void check(HRESULT h){if(FAILED(h))throw h;}
 #include "flight.h"
+#include "Adaptive.h"
+#include "WavePanel.h"
 #include "ocean.h"
 struct Input{
     HWAVEIN device{};
@@ -66,7 +68,9 @@ POINT mouse;
 RECT original;
 const wchar_t* help=LR"(WASD   Fly horizontally      Q / E   Descend / ascend
 Shift   Boost      Ctrl   Slow      C   Cruise      P   Cinematic flight
-Drag   Look around      Wheel   Zoom      R   Home
+Drag   Look around      Wheel   Zoom      R   Reset camera
+O   Follow school      Y   Orbit jellyfish      Home   Restore guided view
+On P / O / Y   Q / E hold altitude, drag to pan, WASD takes over
 Space   Send out a wave      H   Toggle bass rings
 L   Pause / run sky clock      N   Skip 12 hours
 J / K   Scrub back / ahead      - / +   Slower / faster day
@@ -74,21 +78,32 @@ G   Cloud speed      F   Sea mist      T   Storm
 Page Up / Down   Sun or moon height      [ / ]   Cloud cover
 Comma / period   Audio effect strength
 M   Default recording input      B   Silent demo
-Up / Down   Sensitivity      Left / Right   Wave strength
-1 / 2 / 3 / 4   1 / 2 / 4 / 8 shading samples
+Up / Down   Sensitivity      Left / Right   Wave height
+5 / 6   Set size      7 / 8   Set frequency      9 / 0   Curl
+Tab   Show / hide wave overlay      F2   Full / mini sliders
+X   Send a set      Z   Reset waves
+I   Marine life (Auto / Bright / Off)      U   Adaptive quality
+1 / 2 / 3 / 4   Lock 1 / 2 / 4 / 8 shading samples
 V   Vertical sync      F11   Full screen
 Esc   Leave full screen or exit      F1   Controls)";
 LRESULT CALLBACK windowProc(HWND w,UINT m,WPARAM key,LPARAM l){
     switch(m){
     case WM_DESTROY:PostQuitMessage(0);return 0;
-    case WM_LBUTTONDOWN:flight.tour=false;drag=true;SetCapture(w);mouse={GET_X_LPARAM(l),GET_Y_LPARAM(l)};return 0;
-    case WM_LBUTTONUP:ReleaseCapture();drag=false;return 0;
-    case WM_CAPTURECHANGED:drag=false;return 0;
+    case WM_LBUTTONDOWN:
+        if(wavePanel.click(GET_X_LPARAM(l),GET_Y_LPARAM(l))){
+            if(wavePanel.dragging>=0)SetCapture(w);
+            return 0;
+        }
+        drag=true;SetCapture(w);mouse={GET_X_LPARAM(l),GET_Y_LPARAM(l)};return 0;
+    case WM_LBUTTONUP:wavePanel.dragging=-1;ReleaseCapture();drag=false;return 0;
+    case WM_CAPTURECHANGED:wavePanel.dragging=-1;drag=false;return 0;
     case WM_MOUSEMOVE:
+        if(wavePanel.dragging>=0&&wavePanel.scale()>0){
+            wavePanel.slider(GET_X_LPARAM(l)/wavePanel.scale()-16);return 0;
+        }
         if(drag){
             POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};
-            scene.yaw-=(p.x-mouse.x)*.002f;
-            scene.pitch=std::clamp(scene.pitch-(p.y-mouse.y)*.002f,-1.54f,1.565f);
+            flight.look((mouse.x-p.x)*.002f,(mouse.y-p.y)*.002f);
             mouse=p;
         }return 0;
     case WM_MOUSEWHEEL:
@@ -97,7 +112,7 @@ LRESULT CALLBACK windowProc(HWND w,UINT m,WPARAM key,LPARAM l){
     case WM_KEYUP:if(key<256)flight.keys[key]=false;return 0;
     case WM_KEYDOWN:
         if(key<256)flight.keys[key]=true;
-        if((l&(1<<30))&&(key<VK_LEFT||key>VK_DOWN)&&key!=VK_OEM_COMMA&&key!=VK_OEM_PERIOD)return 0;
+        if((l&(1<<30))&&(key<VK_LEFT||key>VK_DOWN)&&key!=VK_OEM_COMMA&&key!=VK_OEM_PERIOD&&!(key>='5'&&key<='9')&&key!='0')return 0;
         switch(key){
         case 'M':
             demo=false;
@@ -111,19 +126,36 @@ LRESULT CALLBACK windowProc(HWND w,UINT m,WPARAM key,LPARAM l){
         case 'F':skyClock.mist=(skyClock.mist+1)%3;break;
         case VK_SUBTRACT:case VK_OEM_MINUS:skyClock.rate=std::min(6,skyClock.rate+1);break;
         case VK_ADD:case VK_OEM_PLUS:skyClock.rate=std::max(0,skyClock.rate-1);break;
+        case 'U':detail.choose(detail.tier,true);break;
         case 'V':vsync=!vsync;break;
         case 'R':flight.reset();break;
         case 'T':gale=!gale;break;
+        case 'I':flight.lifeMode=(flight.lifeMode+1)%3;break;
         case 'H':flight.automatic=!flight.automatic;break;
-        case 'C':flight.tour=false;flight.cruise=!flight.cruise;break;
-        case 'P':flight.cruise=false;flight.tourTime=0;flight.tour=!flight.tour;break;
+        case 'O':flight.trackSchool();break;
+        case 'Y':flight.orbitJelly();break;
+        case VK_HOME:if(flight.guided()){flight.clearView();scene.zoom=flight.orbit?1.12f:flight.tracking?.82f:1.08f;}break;
+        case 'C':flight.orbit=flight.tracking=flight.tour=false;flight.cruise=!flight.cruise;break;
+        case 'P':flight.tracking=flight.cruise=false;flight.tourTime=0;flight.tour=!flight.tour;break;
         case VK_SPACE:flight.pulse(1.45f);break;
         case VK_OEM_COMMA:response=std::max(0,response-5);break;
         case VK_OEM_PERIOD:response=std::min(100,response+5);break;
         case VK_UP:gain=std::min(256.f,gain*1.25f);break;
         case VK_DOWN:gain=std::max(.25f,gain*.8f);break;
-        case VK_LEFT:scene.sea=std::max(.2f,scene.sea-.1f);break;
-        case VK_RIGHT:scene.sea=std::min(1.6f,scene.sea+.1f);break;
+        case VK_LEFT:flight.height=std::max(.1f,flight.height-.1f);break;
+        case VK_RIGHT:flight.height=std::min(2.5f,flight.height+.1f);break;
+        case '5':flight.variation=std::max(0.f,roundf(flight.variation*20-1)/20);break;
+        case '6':flight.variation=std::min(1.f,flight.variation+.05f);break;
+        case '7':flight.adjustFrequency(-1);break;
+        case '8':flight.adjustFrequency(1);break;
+        case '9':flight.breaking=std::max(0.f,roundf(flight.breaking*20-1)/20);break;
+        case '0':flight.breaking=std::min(1.f,flight.breaking+.05f);break;
+        case 'X':flight.launch(true);break;
+        case 'Z':flight.resetWaves();break;
+        case VK_TAB:case VK_F2:
+            if(wavePanel.dragging>=0)ReleaseCapture();
+            if(key==VK_TAB)wavePanel.toggleCompact();else wavePanel.toggle();
+            break;
         case VK_F1:ZeroMemory(flight.keys,sizeof flight.keys);MessageBoxW(w,help,L"Waterworld",MB_OK);break;
         case VK_ESCAPE:if(!fullscreen){DestroyWindow(w);return 0;}[[fallthrough]];
         case VK_F11:{
@@ -135,7 +167,7 @@ LRESULT CALLBACK windowProc(HWND w,UINT m,WPARAM key,LPARAM l){
             SetWindowLongPtrW(w,GWL_STYLE,WS_VISIBLE|(fullscreen?WS_POPUP:WS_OVERLAPPEDWINDOW));
             SetWindowPos(w,HWND_TOP,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_FRAMECHANGED);
             break;}
-        default:if(key>='1'&&key<='4')scene.samples=float(1<<(key-'1'));
+        default:if(key>='1'&&key<='4'){constexpr int fixed[]={1,2,4,7};detail.choose(fixed[key-'1'],false);}
         }return 0;
     }
     return DefWindowProcW(w,m,key,l);
@@ -214,7 +246,11 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR args,int show)try{
     Ocean ocean(dev.Get(),ctx.Get());
     ComPtr<ID3D11RenderTargetView> target;
     ComPtr<ID3D11Texture2D> frame;
-    if(!test)ShowWindow(w,show);
+    bool adaptive=!test||strstr(args,"adaptive");
+    GpuMeter meter;
+    detail.choose(4,adaptive);
+    if(adaptive)meter.init(dev.Get());
+    if(!test){wavePanel.set(WavePanel::Compact);ShowWindow(w,show);}
     else {
         demo=!strstr(args,"quiet");
         skyClock.running=strstr(args,"cycle")!=nullptr;
@@ -232,19 +268,36 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR args,int show)try{
         if(strstr(args,"sky"))scene.pitch=-.22f;
         if(strstr(args,"mute"))response=0;
         if(strstr(args,"strong"))response=100;
+        if(strstr(args,"dive")){scene.pitch=.51f;scene.zoom=.84f;}
+        if(strstr(args,"follow"))flight.trackSchool();
+        if(strstr(args,"orbit"))flight.orbitJelly();
+        if(const char* a=strstr(args,"alt=")){flight.altitude=float(atof(a+4));flight.holdHeight=true;}
+        if(const char* a=strstr(args,"turn="))flight.orbitTime=float(atof(a+5));
+        if(strstr(args,"life"))flight.lifeMode=2;
+        if(strstr(args,"empty"))flight.lifeMode=0;
         if(strstr(args,"high")){flight.altitude=39;scene.pitch=.75f;}
         if(strstr(args,"aerial")){flight.altitude=240;scene.pitch=1.565f;scene.zoom=.56f;}
         if(strstr(args,"oblique")){flight.altitude=184;scene.pitch=.65f;scene.zoom=.81f;}
         if(strstr(args,"low"))flight.altitude=.86f;
         if(strstr(args,"pulse")){flight.pulse(1.45f);scene.pulses[0].z=.9f;}
+        if(const char* v=strstr(args,"curl="))scene.surf.x=flight.breaking=std::clamp(float(atof(v+5)),0.f,1.f);
+        if(const char* v=strstr(args,"height="))scene.sea=flight.height=std::clamp(float(atof(v+7)),.1f,2.5f);
+        if(const char* v=strstr(args,"set=")){
+            flight.variation=1;flight.launch(true);
+            scene.packet[0].x=std::clamp(float(atof(v+4)),0.f,18.f);
+        }
+        if(strstr(args,"panel"))wavePanel.set(WavePanel::Full);
+        if(strstr(args,"mini"))wavePanel.set(WavePanel::Compact);
+        if(strstr(args,"side")){scene.x=25;scene.yaw=-.85f;scene.pitch=.028f;}
         if(strstr(args,"fly")){flight.keys['W']=flight.keys['D']=flight.keys['E']=true;}
         if(strstr(args,"tour"))flight.tour=true;
-        if(bench&&!strstr(args,"ultra"))scene.samples=1;
+        if(!adaptive)detail.choose(bench&&!strstr(args,"ultra")?1:7,false);
+        if(strstr(args,"stress")){flight.variation=1;flight.breaking=1;flight.launch(true);flight.frequency=4;}
     }
     using Clock=std::chrono::steady_clock;
     auto last=Clock::now(),begin=last;
     ComPtr<ID3D11Query> fence,frequency,startStamp,endStamp;
-    constexpr int warmup=60,measured=900;
+    const int warmup=adaptive?120:60,measured=adaptive?360:900;
     if(bench){
         D3D11_QUERY_DESC q{D3D11_QUERY_EVENT,0};
         check(dev->CreateQuery(&q,&fence));
@@ -262,7 +315,7 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR args,int show)try{
             TranslateMessage(&msg);DispatchMessageW(&msg);
         }
         RECT r;GetClientRect(w,&r);
-        if(bench){r.right=1920;r.bottom=1080;}
+        if(bench){r.right=adaptive?2560:1920;r.bottom=adaptive?1600:1080;}
         if(IsIconic(w)||!r.right||!r.bottom){WaitMessage();continue;}
         if(scene.width!=r.right||scene.height!=r.bottom){
             ctx->OMSetRenderTargets(0,nullptr,nullptr);target.Reset();frame.Reset();
@@ -275,31 +328,36 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR args,int show)try{
         auto now=Clock::now();
         float dt=std::chrono::duration<float>(now-last).count();last=now;
         update(test?.033f:std::min(.1f,dt));
+        if(adaptive)meter.begin(ctx.Get());
         ocean.draw(target.Get());
+        if(adaptive)meter.end(ctx.Get());
         if(test){
             ++frames;
-            if(bench&&frames%60==0){
-                if(frames==warmup+measured){
+            if(bench&&frames%(adaptive?6:60)==0){
+                if(!adaptive&&frames==warmup+measured){
                     ctx->End(endStamp.Get());ctx->End(frequency.Get());
                 }
                 ctx->End(fence.Get());
                 HRESULT hr;
                 while((hr=ctx->GetData(fence.Get(),nullptr,0,0))==S_FALSE)Sleep(1);
                 check(hr);
+                if(adaptive)meter.poll(ctx.Get());
                 if(frames==warmup){
                     begin=Clock::now();
-                    ctx->Begin(frequency.Get());ctx->End(startStamp.Get());
+                    if(!adaptive){ctx->Begin(frequency.Get());ctx->End(startStamp.Get());}
+                    meter.total=meter.late=0;meter.sum=meter.worst=0;
                 }else if(frames==warmup+measured){
                     double duration=std::chrono::duration<double>(Clock::now()-begin).count();
                     D3D11_QUERY_DATA_TIMESTAMP_DISJOINT freq{};
                     UINT64 first=0,end=0;
-                    if(ctx->GetData(frequency.Get(),&freq,sizeof freq,0)!=S_OK||
+                    if(!adaptive&&(ctx->GetData(frequency.Get(),&freq,sizeof freq,0)!=S_OK||
                        ctx->GetData(startStamp.Get(),&first,sizeof first,0)!=S_OK||
-                       ctx->GetData(endStamp.Get(),&end,sizeof end,0)!=S_OK)return 3;
-                    double gpuTime=freq.Disjoint?0:double(end-first)/freq.Frequency;
+                       ctx->GetData(endStamp.Get(),&end,sizeof end,0)!=S_OK))return 3;
+                    double gpuTime=adaptive?meter.sum*.001:freq.Disjoint?0:double(end-first)/freq.Frequency;
                     FILE* log=nullptr;
                     if(!fopen_s(&log,"build/bench.txt","w")){
                         fprintf(log,"%.0fx%.0f %.0f samples, %d frames, %.3fs, %.1f fps, GPU interval %.3fs",scene.width,scene.height,scene.samples,measured,duration,measured/duration,gpuTime);
+                        if(adaptive)fprintf(log,", tier %d, %d of %d GPU frames over 16.67ms, max %.2fms",detail.tier,meter.late,meter.total,meter.worst);
                         fclose(log);
                     }
                 }
@@ -316,10 +374,10 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR args,int show)try{
         if(elapsed>.4f){
             wchar_t title[256];
             int minutes=int(skyClock.hour*60);
-            swprintf_s(title,L"Waterworld   %02d:%02d   %s%d min/day   Clouds %.0fx %.0f%%   Mist %d   %s %.0f%%   Gain %.1f   Mix %d%%   Waves %.1f   %.1fm %s   %.0fx   %.0f FPS %s   F1 help",
+            swprintf_s(title,L"Waterworld   Tab overlay   F2 sea state   %02d:%02d   %s%d min/day   Clouds %.0fx %.0f%%   Mist %d   %s %.0f%%   Gain %.1f   Mix %d%%   %.1fm %s   %s %.0fx   %.0f FPS %s   F1 help",
                 minutes/60,minutes%60,skyClock.running?L"":L"Paused ",skyClock.lengths[skyClock.rate],
                 skyClock.winds[skyClock.wind],flight.cover*100,skyClock.mist,
-                audio.device?L"MIC LIVE":demo?L"Demo":L"M for input",level*100,gain,response,scene.sea,flight.altitude,flight.tour?L"Tour":flight.cruise?L"Cruise":L"",scene.samples,frames/elapsed,vsync?L"VSync":L"");
+                audio.device?L"MIC LIVE":demo?L"Demo":L"M for input",level*100,gain,response,flight.altitude,flight.orbit?L"Jelly":flight.tracking?L"Shoal":flight.tour?L"Tour":flight.cruise?L"Cruise":L"",detail.automatic?L"Auto":L"Fixed",scene.samples,frames/elapsed,vsync?L"VSync":L"");
             SetWindowTextW(w,title);elapsed=0;frames=0;
         }
     }

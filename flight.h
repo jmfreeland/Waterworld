@@ -5,13 +5,18 @@
 constexpr int modes=LONG_COUNT+CHOP_COUNT+FINE_COUNT, rings=416, sectors=1536;
 constexpr float tau=6.28318530718f;
 struct V4 {float x,y,z,w;};
+#include "WaveProfile.h"
 struct Scene{
     float width,height,time,night,bass,mid,high,energy;
     float pitch=-.024f,yaw=0,sea=1,samples=4;
     float x=0,y=4,z=0,dt=0;
     float storm=0,zoom=1.08f,drift=0,flash=0;
     V4 light{},solar{},weather{};
+    V4 origin[SET_SLOTS]{},packet[SET_SLOTS]{};
+    V4 surf{.65f,1,0,0}; // curl, horizontal steepness, active sets
+    V4 quality{0,48,12,14};
     V4 pulses[8]{}; // World XZ, age, amplitude
+
     V4 previousEye{};
     V4 spectrum[modes]{};
 } scene{};
@@ -61,11 +66,118 @@ struct SkyClock {
 } skyClock;
 struct Flight {
     float altitude=4,vx=0,vy=0,vz=0,cooldown=0,baseline=0;
-    bool cruise=false,tour=false,automatic=false;
+    bool cruise=false,tour=false,tracking=false,automatic=false;
+    bool orbit=false,holdHeight=false;
+    float pan=0,tilt=0,pathYaw=0,pathPitch=0,orbitTime=0;
+    bool guided()const{return tour||tracking||orbit;}
+    void clearView(){
+        pan=tilt=vy=0;holdHeight=false;
+    }
+    void look(float dx,float dy){
+        float pitch=std::clamp(scene.pitch+dy,-1.54f,1.565f);
+        if(guided()){
+            pan+=dx;
+            tilt+=pitch-scene.pitch;
+        }
+        scene.yaw+=dx;scene.pitch=pitch;
+    }
+    void toggleTour(){
+        bool start=!tour;
+        clearView();
+        cruise=tracking=orbit=false;tour=start;tourTime=0;
+        pathYaw=scene.yaw;pathPitch=scene.pitch;
+    }
+    void orbitJelly(){
+        if(orbit){orbit=false;return;}
+        reset();orbit=true;orbitTime=0;
+        altitude=2.25f;scene.zoom=1.12f;
+    }
     float tourTime=0,cover=.395f;
     int next=0;
+    bool following=false;
+    float rideOffset=0;
     bool keys[256]{};
     Component waves[modes];
+    float height=1,variation=.55f,breaking=.65f;
+    int frequency=2,lifeMode=1;
+    static constexpr int intervals[]={0,70,40,24,14};
+    float countdown=9,lockout=0;
+    unsigned sequence=121;
+    float randomSet(){
+        sequence=1664525u*sequence+1013904223u;
+        return float(sequence>>8)/16777216.f;
+    }
+    void launch(bool manual){
+        if(lockout>0)return;
+        auto& s=scene;
+        float heading=manual?s.yaw:.36f+(randomSet()-.5f)*.8f;
+        float wavelength=manual?48.f:39.f+randomSet()*22.f;
+        float k=tau/wavelength;
+        float strength=manual?1.f:.68f+.32f*randomSet();
+        // Manual sets can still be called with automatic variation turned off.
+        float size=manual?.36f+.64f*variation:variation;
+        float amplitude=std::min(.94f/k,6.65f*strength*size*sqrtf(s.sea));
+        if(amplitude<.01f)return;
+        for(int j=0;j<SET_SLOTS;j++)if(s.packet[j].w==0){
+            s.origin[j]={s.x,s.z,sinf(heading),cosf(heading)};
+            s.packet[j]={0,k,sqrtf(9.81f/k),amplitude};
+            lockout=6;
+            if(manual)countdown=std::max(countdown,12.f);
+            return;
+        }
+    }
+    void resetWaves(){
+        height=1;variation=.55f;breaking=.65f;frequency=2;
+        countdown=9;lockout=0;
+        for(auto& packet:scene.packet)packet={};
+    }
+    void adjustFrequency(int delta){
+        int previous=frequency;
+        frequency=std::clamp(frequency+delta,0,4);
+        if(previous==frequency)return;
+        if(!previous)countdown=9;
+        countdown=std::min(countdown,.55f*intervals[frequency]);
+    }
+    void stepSets(float dt){
+        auto& s=scene;
+        lockout-=dt;
+        for(auto& packet:s.packet)if(packet.w>0){
+            packet.x+=dt;
+            if(packet.x>=18)packet={};
+        }
+        if(frequency&&variation>.001f){
+            countdown-=dt;
+            if(countdown<=0&&lockout<=0){
+                launch(false);
+                countdown=intervals[frequency]*(.78f+.44f*randomSet());
+            }
+        }
+        float response=1-expf(-dt*2.5f);
+        s.sea+=(height-s.sea)*response;
+        s.surf.x+=(breaking-s.surf.x)*response;
+        s.surf.y=(.39f+.85f*s.surf.x)/sqrtf(std::max(1.f,s.sea*(1+.92f*s.storm)));
+        s.surf.z=0;
+        for(auto& packet:s.packet)if(packet.w>0)s.surf.z++;
+    }
+    float setHeight(float px,float pz)const{
+        float sum=0;
+        for(int j=0;j<SET_SLOTS;j++){
+            auto a=scene.packet[j],o=scene.origin[j];
+            if(a.w<=0)continue;
+            float u=(px-o.x)*o.z+(pz-o.y)*o.w;
+            float v=(px-o.x)*o.w-(pz-o.y)*o.z;
+            // Take the upper surface where the lip doubles back. A sloped
+            // clearance margin makes the camera start rising before contact.
+            float top=-100;
+            for(int m=-32;m<=32;m++){
+                float q=.43f*m;
+                V4 shape=packetProfile(u+q,v,a,scene.surf.x);
+                top=std::max(top,shape.y-.44f*fabsf(q+shape.x));
+            }
+            sum+=top;
+        }
+        return sum;
+    }
     Flight(){
         std::mt19937 rng(731);
         auto rand01=[&](){return (rng()>>8)*(1.f/16777216.f);};
@@ -88,8 +200,17 @@ struct Flight {
         band(LONG_COUNT+CHOP_COUNT,FINE_COUNT,1.22f,.265f,.027f);
     }
     void reset(){
-        altitude=4;vx=vy=vz=0;cruise=tour=false;
+        altitude=4;vx=vy=vz=rideOffset=0;cruise=tour=tracking=orbit=following=false;
+        clearView();
         scene.pitch=-.024f;scene.yaw=scene.x=scene.z=0;scene.zoom=1.08f;
+    }
+    void trackSchool(){
+        if(tracking){tracking=false;return;}
+        reset();
+        tracking=true;
+        scene.zoom=.82f;
+        scene.yaw=tau*.25f-SCHOOL_ANGLE(scene.time)-.19f;
+        scene.pitch=.54f;
     }
     void pulse(float strength,float range=8,float offset=0){
         scene.pulses[next]={scene.x+range*sinf(scene.yaw+offset),scene.z+range*cosf(scene.yaw+offset),0,strength};
@@ -102,32 +223,55 @@ struct Flight {
         s.storm+=(float(gale)-s.storm)*(1-expf(-dt*.7f));
         s.drift+=dt*(1+2*s.storm);
         skyClock.step(dt,keys,cover);
+        s.quality.x=lifeMode==0?0:lifeMode==2?1.35f:.12f+1.1f*s.night;
+        stepSets(dt);
         float t=fmodf(s.time,13.f);
         s.flash=s.storm*s.storm*(expf(-6*fabsf(t-4.f))+ .52f*expf(-7*fabsf(t-4.48f)));
         float forward=keys['W']-keys['S'], right=keys['D']-keys['A'];
-        if(forward||right)cruise=false;
-        if(forward||right||keys['E']||keys['Q'])tour=false;
+        if(forward||right)cruise=tour=tracking=orbit=false;
+        if(guided()&&(keys['E']||keys['Q']))holdHeight=true;
+        float pathHeight=altitude;
+        if(tracking){
+            float rise=.5f-.5f*cosf(s.time*.29f);
+            pathHeight=4+4.6f*rise;
+            pathYaw=tau*.25f-SCHOOL_ANGLE(s.time)-.19f+.11f*sinf(s.time*.26f);
+        }
+        if(orbit){
+            orbitTime+=dt;
+            pathYaw=-.64f+.24f*orbitTime;
+            pathHeight=2.25f+1.5f*(1-cosf(.38f*orbitTime));
+            s.x=JELLY_X(s.time)-3.1f*sinf(pathYaw);
+            s.z=JELLY_Z(s.time)-3.1f*cosf(pathYaw);
+        }
         if(tour){
-            // A long climbing turn, then skim the wave tops on the descent.
             tourTime+=dt;
             float rise=.5f-.5f*cosf(tourTime*.158f);
-            float target=1.7f+43*rise*rise;
-            altitude+=(target-altitude)*(1-expf(-dt*.88f));
-            s.yaw+=dt*(.061f*sinf(tourTime*.27f)+.025f);
+            pathHeight=1.7f+43*rise*rise;
+            pathYaw+=dt*(.061f*sinf(tourTime*.27f)+.025f);
             float targetPitch=.018f+.46f*rise*rise+.045f*sinf(tourTime*.34f);
-            s.pitch+=(targetPitch-s.pitch)*(1-expf(-dt*.9f));
+            pathPitch+=(targetPitch-pathPitch)*(1-expf(-dt*.9f));
             forward=.65f+.34f*rise;
         }
+        if(guided()&&!holdHeight)altitude+=(pathHeight-altitude)*(1-expf(-dt*.88f));
         if(cruise)forward=.74f;
         float speed=(keys[VK_SHIFT]?34.f:keys[VK_CONTROL]?1.6f:7.f);
         float k=speed/std::max(1.f,sqrtf(forward*forward+right*right));
-        float sn=sinf(s.yaw),cs=cosf(s.yaw);
+        // Panning during a tour does not steer the flight path.
+        float course=tour?pathYaw:s.yaw;
+        float sn=sinf(course),cs=cosf(course);
         float follow=1-expf(-dt*8);
         vx+=(k*(forward*sn+right*cs)-vx)*follow;
         vz+=(k*(forward*cs-right*sn)-vz)*follow;
         vy+=((keys['E']-keys['Q'])*speed*.72f-vy)*follow;
         s.x+=dt*vx;s.z+=dt*vz;
         altitude=std::clamp(altitude+dt*vy,.86f,240.f);
+        if(guided()){
+            if(tracking)pathPitch=atan2f(altitude+.8f,8.f);
+            if(orbit)pathPitch=atan2f(altitude+.86f,3.1f);
+            s.yaw=pathYaw+pan;
+            s.pitch=std::clamp(pathPitch+tilt,-1.54f,1.565f);
+            tilt=s.pitch-pathPitch;
+        }
         for(auto& pulse:s.pulses){pulse.z+=dt;if(pulse.z>6)pulse.w=0;}
         cooldown-=dt;
         baseline+=(beat-baseline)*(1-expf(-dt*2.8f));
@@ -140,7 +284,7 @@ struct Flight {
         for(int i=0;i<modes;i++){
             auto& w=waves[i];
             // Keep large waves and camera motion independent of audio.
-            s.spectrum[i]={w.kx,w.kz,fmodf(w.phase+s.time*w.speed,tau),w.amp*scale};
+            s.spectrum[i]={w.kx,w.kz,fmodf(w.phase+s.time*w.speed,tau),w.amp*(i<LONG_COUNT?scale:sqrtf(scale))};
         }
         float px=s.x,pz=s.z,h=0;
         for(int pass=0;pass<3;pass++){
@@ -148,11 +292,24 @@ struct Flight {
             for(int i=0;i<LONG_COUNT+CHOP_COUNT;i++){
                 auto w=s.spectrum[i];
                 float a=px*w.x+pz*w.y+w.z;
-                float b=w.w*cosf(a)*.94f/sqrtf(w.x*w.x+w.y*w.y);
+                float b=w.w*cosf(a)*s.surf.y/sqrtf(w.x*w.x+w.y*w.y);
                 h+=w.w*sinf(a);dx+=b*w.x;dz+=b*w.y;
             }
             px=s.x-dx;pz=s.z-dz;
         }
-        s.y=std::max(h+.72f,altitude+h*expf(-.36f*(altitude-.86f)))+.045f*sinf(s.time);
+        float set=setHeight(px,pz);
+        float lift=std::max(0.f,set);
+        float ride=h*expf(-.36f*(altitude-.86f))+set*expf(-.19f*(altitude-.86f));
+        float target=std::max(h+set+.78f+.17f*lift,altitude+ride)+.045f*sinf(s.time);
+        if(following&&(s.surf.z>0||fabsf(rideOffset)>.002f)){
+            // Smooth the ride down the back, but never ease through the lip.
+            float filtered=s.y+(target-s.y)*(1-expf(-dt*(target>s.y?10.f:4.f)));
+            float fade=s.surf.z>0?1-SkyClock::smooth((altitude-7)/9):0;
+            float diff=std::max(h+set+.64f,filtered)-target;
+            rideOffset=fade*diff+(1-fade)*rideOffset*expf(-dt*8);
+            target+=rideOffset;
+        }
+        s.y=target;
+        following=true;
     }
 } flight;

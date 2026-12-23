@@ -11,9 +11,12 @@ cbuffer Scene {
     float cover;
     float4 solar;
     float cloudTime, mist, beamPower, afterglow;
+    float4 origin[SET_SLOTS],packet[SET_SLOTS];
+    float4 surf;
+    float life, cloudSteps, fogSteps, shaftSteps;
     float4 pulses[8];
     float2 previousEye;
-    float2 padding;
+    float panelHeight, padding;
     float4 spectrum[LONG_COUNT+CHOP_COUNT+FINE_COUNT];
 }
 Texture2D<float4> swell:register(t0);
@@ -39,8 +42,10 @@ float noise(float2 p){
     return lerp(lerp(hash(i),hash(i+float2(1,0)),f.x),
                 lerp(hash(i+float2(0,1)),hash(i+1),f.x),f.y);
 }
+#include "WaveProfile.h"
 #include "surface.hlsl"
 #include "lighting.hlsl"
+#include "Marine.hlsl"
 float4 finish(float3 c,float2 pos){
     float2 q=(pos-size*.5)/size;
     c*=1-.69*dot(q,q);
@@ -88,6 +93,7 @@ struct Fragment{
     float3 relative:TEXCOORD0;
     float2 material:TEXCOORD1;
     float4 ring:TEXCOORD2;
+    float2 breaker:TEXCOORD3;
 };
 float4 disturbance(float2 p){
     float4 effect=0;
@@ -116,6 +122,15 @@ Fragment grid(uint id:SV_VertexID){
     float2 p=eye.xz+xy;
     float3 disp=sampleDisplacement(p,radius*.007).xyz;
     if(radius<56)disp.y+=influence(radius,FINE_STEP)*ripples.SampleLevel(edgeSampler,fieldUV(p,FINE_STEP),mip(radius*.009,FINE_STEP)).x;
+    f.breaker=0;
+    if(surf.z>0){
+        [unroll]for(int j=0;j<SET_SLOTS;j++){
+            if(packet[j].w<=0)continue;
+            float2 delta=p-origin[j].xy,dir=origin[j].zw;
+            float4 q=packetProfile(dot(delta,dir),dot(delta,float2(dir.y,-dir.x)),packet[j],surf.x);
+            f.breaker=max(f.breaker,float2(q.z,q.y));
+        }
+    }
     f.ring=disturbance(p);
     disp.y+=f.ring.x;
     f.material=p;
@@ -123,7 +138,7 @@ Fragment grid(uint id:SV_VertexID){
     f.pos=project(f.relative);
     return f;
 }
-float3 shade(float2 p,float footprint,float3 r,float4 ring){
+float3 shade(float2 p,float footprint,float3 r,float4 ring,float2 breaker){
     float distanceXZ=length(p-eye.xz);
     float lod=mip(footprint,CHOP_STEP);
     float4 field=sampleDisplacement(p,footprint);
@@ -167,9 +182,26 @@ float3 shade(float2 p,float footprint,float3 r,float4 ring){
     float turb=vn(float3(p*.92,time*.19))*.54+vn(float3(p*4,time*.31))*.3+vn(float3(p*17,time*.49))*.16;
     float foam=smoothstep(.21,.79,field.w*(turb*1.54+.09)+.17*abs(ring.w));
     foam*=.65+.35*smoothstep(.23,.53,turb);
+    float face=smoothstep(.35,2.4,breaker.y);
+    float froth=smoothstep(.42,.96,breaker.x+.56*(turb-.5));
+    float lace=1;
+    if(froth>.001){
+        float3 coord=float3(p+field.xz*.38,time*.43);
+        float bubbles=cell(coord*12.4)*.54+cell(coord*47.2)*.28+cell(coord*121)*.18;
+        float patches=.69*turb+.31*bubbles;
+        lace=smoothstep(.29,.61,patches);
+        froth*=.13+.82*lace;
+    }
+    foam=lerp(foam,foam*(.12+.19*turb)+froth,face);
+    foam=saturate(foam);
+    float backlit=pow(saturate(dot(-r,sun)),3);
+    c=lerp(c,c*.42+float3(.003,.123,.105)*(.82+.87*backlit)*lerp(1,.22,night),face*.70);
+    c+=float3(.003,.15,.124)*breaker.x*(1-foam)*lerp(1,.28,night);
     float3 white=(1-.35*occlusion)*(.71+.29*n.y)*
         (skyFill*.54+lerp(float3(.31,.33,.38),float3(.014,.031,.055),night)+
          lightColor()*direct*(.38+.4*saturate(dot(n,sun)))*lerp(1,.19,night));
+    white*=lerp(1,.57+.32*lace+.48*turb,froth);
+    c+=subsurfaceLife(p+field.xz,r,n,footprint)*(1-fres)*(.66+.34*saturate(-r.y));
     c=lerp(c,white,foam);
     float glow=field.w*field.w*(.12+energy*.58)*turb+abs(ring.w)*(.02+2.1*pow(turb,3));
     c+=float3(.002,.76,1)*glow*(night+.028);
@@ -182,7 +214,7 @@ float4 water(Fragment f):SV_Target{
     float3 r=normalize(f.relative),c=0;
     [loop]for(int i=0;i<(int)samples;i++){
         float2 jitter=samples==1?0:frac(float2(.754878,.56984)*(i+1))-.5;
-        c+=shade(f.material+dx*jitter.x+dy*jitter.y,footprint,r,f.ring);
+        c+=shade(f.material+dx*jitter.x+dy*jitter.y,footprint,r,f.ring,f.breaker);
     }
     float3 horizon=dome.SampleLevel(domeSampler,skyUv(float3(r.x,.005,r.z)),3).rgb;
     float distanceEye=length(f.relative);
@@ -210,7 +242,8 @@ Droplet spray(uint id:SV_VertexID){
     float2 p=(key+seed)*.125;
     float4 field=sampleDisplacement(p,0);
     float fade=1-smoothstep(15,23,length(p-eye.xz));
-    float power=smoothstep(.42,.95,field.w)*smoothstep(.12,.92,field.y)*fade;
+    float crest=smoothstep(1.6,4.8,field.y)*surf.x;
+    float power=smoothstep(.42,.95,field.w)*smoothstep(.12,.92,field.y)*fade*(1-.78*crest);
     if(power<.004){
         o.pos=float4(0,0,-1,1);o.coord=0;o.brightness=0;
         return o;
@@ -218,7 +251,18 @@ Droplet spray(uint id:SV_VertexID){
     float age=frac(time*1.53+seed.x);
     float t=age*.65;
     float3 v=float3(p.x-eye.x,-eye.y,p.y-eye.z)+field.xyz;
-    v.y+=t*(1.3+seed.y*2.8-4.905*t);
+    v.y+=t*(1.3+seed.y*(2.8+crest*3)-4.905*t);
+    if(crest>.02&&surf.z>0){
+        [unroll]for(int j=0;j<SET_SLOTS;j++){
+            if(packet[j].w>0){
+                float2 dir=origin[j].zw;
+                float2 delta=p-origin[j].xy;
+                float4 q=packetProfile(dot(delta,dir),dot(delta,float2(dir.y,-dir.x)),packet[j],surf.x);
+                v.xz-=t*dir*(q.z*6+q.w*2);
+                power+=fade*smoothstep(.48,.93,q.z)*1.3;
+            }
+        }
+    }
     v.xz+=t*(seed-.7-float2(.2,.8)*(1+storm));
     float4 clipPos=project(v);
     o.coord=float2(id%3==1?3:-1,id%3==2?3:-1);
@@ -234,6 +278,7 @@ float4 sparkle(Droplet o):SV_Target{
 }
 
 Texture2D<float4> hdr:register(t4);
+Texture2D<float4> panel:register(t8);
 float4 composite(float4 pos:SV_Position):SV_Target{
     float2 uv=pos.xy/size;
     float3 c=hdr.Load(int3(pos.xy,0)).rgb;
@@ -242,5 +287,25 @@ float4 composite(float4 pos:SV_Position):SV_Target{
         float3 layer=hdr.SampleLevel(edgeSampler,uv,j).rgb;
         bloom+=max(0,layer-.16);
     }
-    return finish(c+.027*bloom,pos.xy);
+    float4 color=finish(c+.027*bloom,pos.xy);
+    if(surf.w>0){
+        float2 p=pos.xy/surf.w-16;
+        float2 halfSize=float2(172,panelHeight*.5);
+        float2 delta=abs(p-halfSize)-halfSize+15;
+        float edge=length(max(delta,0))+min(max(delta.x,delta.y),0)-15;
+        if(edge<15){
+            color.rgb*=1-.24*exp(-max(edge,0)*.24)*saturate((15-edge)*.25);
+            if(edge<1){
+                float3 ink=panel.SampleLevel(edgeSampler,p/float2(344,429),0).rgb;
+                float3 blur=hdr.SampleLevel(edgeSampler,uv,4).rgb;
+                float3 glass=float3(.019,.048,.079)+.155*sqrt(saturate(blur));
+                glass+=float3(.027,.054,.06)*(1-saturate(p.y/panelHeight));
+                float3 base=float3(9,25,37)/255;
+                float3 ui=ink+(glass-base)*(1-smoothstep(.09,.28,ink.g));
+                ui=lerp(ui,float3(.66,.83,.88),.32*smoothstep(-1.45,-.45,edge));
+                color.rgb=lerp(color.rgb,ui,1-smoothstep(-.65,.5,edge));
+            }
+        }
+    }
+    return color;
 }

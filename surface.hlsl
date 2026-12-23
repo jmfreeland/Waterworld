@@ -34,7 +34,7 @@ float3 displacement(float2 p,int start,int count,out float3 jac){
         float s,c;
         sincos(dot(p,w.xy)+w.z,s,c);
         float2 d=normalize(w.xy);
-        float a=.94*w.w;
+        float a=surf.y*w.w;
         disp+=float3(d.x*c*a,s*w.w,d.y*c*a);
         jac-=s*a*d.xyx*w.xyy;
     }
@@ -44,8 +44,24 @@ float4 longField(float4 pos:SV_Position):SV_Target{
     float2 p=fieldPoint(pos.xy,LONG_STEP);
     float3 jac;
     float3 disp=displacement(p,0,LONG_COUNT,jac);
+    float3 extra=0;
+    float lip=0;
+    if(surf.z>0){
+        [unroll]for(int j=0;j<SET_SLOTS;j++){
+            if(packet[j].w<=0)continue;
+            float2 delta=p-origin[j].xy;
+            float2 dir=origin[j].zw;
+            float along=dot(delta,dir),across=dot(delta,float2(dir.y,-dir.x));
+            float4 crest=packetProfile(along,across,packet[j],surf.x);
+            extra+=float3(crest.x*dir.x,crest.y,crest.x*dir.y);
+            lip=max(lip,crest.z);
+        }
+    }
+    disp+=extra;
+    float2 tx=ddx(extra.xz)/LONG_STEP,tz=ddy(extra.xz)/LONG_STEP;
+    jac+=float3(tx.x,tz.y,.5*(tx.y+tz.x));
     float det=jac.x*jac.y-jac.z*jac.z;
-    float birth=1-smoothstep(.37,.68,det);
+    float birth=max(smoothstep(.04,.56,lip),surf.x*(1-smoothstep(.37,.68,det)));
     return float4(disp,max(birth,history(p,LONG_STEP)));
 }
 float4 largeField(float4 pos:SV_Position):SV_Target{
@@ -59,7 +75,8 @@ float4 largeField(float4 pos:SV_Position):SV_Target{
     float2 tz=deep.SampleLevel(edgeSampler,uv+dz,0).xz-deep.SampleLevel(edgeSampler,uv-dz,0).xz;
     jac+=float3(tx.x,tz.y,.5*(tx.y+tz.x))/(2*LONG_STEP);
     float det=jac.x*jac.y-jac.z*jac.z;
-    float birth=1-smoothstep(.30,.63,det);
+    float birth=saturate(1.54*surf.x)*(1-smoothstep(.30,.63,det));
+    if(surf.z>0)birth=max(birth,deep.SampleLevel(edgeSampler,uv,0).w);
     return float4(disp,max(birth,history(p,CHOP_STEP)));
 }
 float4 fineField(float4 pos:SV_Position):SV_Target{

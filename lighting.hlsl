@@ -103,12 +103,12 @@ float groundLight(float2 p){
 float shafts(float3 r,float jitter){
     float path=min(4900,(bottom-eye.y)/max(.01,r.y));
     float total=0;
-    [loop]for(int j=0;j<14;j++){
-        float3 p=eye+r*path*((j+jitter)/14);
+    [loop]for(int j=0;j<(int)shaftSteps;j++){
+        float3 p=eye+r*path*((j+jitter)/shaftSteps);
         float2 projected=p.xz-sun.xz*(p.y/max(.052,sun.y));
         total+=groundLight(projected);
     }
-    return total*(1-exp(-path*.00054))/14;
+    return total*(1-exp(-path*.00054))/shaftSteps;
 }
 float lightingDepth(float3 p,float y){
     float tauL=0;
@@ -155,9 +155,9 @@ float3 seaMist(float3 background,float3 r,float range,float3 ambient){
     if(r.y>0)reach=min(reach,max(0,32-eye.y)/max(.001,r.y));
     if(reach<2 || (eye.y+r.y*reach>32 && r.y<=0))return background;
     float start=r.y<0?max(0,(eye.y-32)/max(.001,-r.y)):0;
-    float stride=(reach-start)/12;
+    float stride=(reach-start)/fogSteps;
     float optical=0;
-    [loop]for(int i=0;i<12;i++){
+    [loop]for(int i=0;i<(int)fogSteps;i++){
         float3 pos=eye+r*(start+(i+.5)*stride);
         float3 q=float3((pos.xz+cloudTime*float2(.62,1.26))*.008,max(0,pos.y)*.062);
         float bank=.68*vn(q)+.32*vn(q*2.8+cloudTime*.009);
@@ -203,8 +203,8 @@ float4 atmosphere(float4 pos:SV_Position):SV_Target{
     float3 ambHigh=lerp(float3(.58,.41,.39),float3(.46,.58,.78),smoothstep(.02,.39,sun.y));
     float3 ambientMoon=float3(.015,.028,.064);
     float3 incident=beam*(solar.y>=0?.92:.115)*beamPower*(1-.88*storm);
-    [loop]for(int i=0;i<48;i++){
-        float y=(i+jitter)/48;
+    [loop]for(int i=0;i<(int)cloudSteps;i++){
+        float y=(i+jitter)/cloudSteps;
         float3 p=start+delta*y;
         float density=cloudDensity(p,y);
         if(density>.001){
@@ -217,7 +217,7 @@ float4 atmosphere(float4 pos:SV_Position):SV_Target{
             float3 lit=fill*(1-.53*storm)*(.82+beamPower*(.32*shadow-.14))+incident*(shadow*forward+multi)*(.6+.4*density);
             lit*=1-.38*storm*vn(p*.003);
             lit+=flash*float3(.46,.61,1)*(.12+2*vn(p*.004));
-            float opacity=1-exp(-density*(5.8/48)*invH);
+            float opacity=1-exp(-density*(5.8/cloudSteps)*invH);
             C+=lit*opacity*trans;
             trans*=1-opacity;
             if(trans<.008)break;

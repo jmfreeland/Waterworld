@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const {execFileSync} = require('node:child_process');
 const path = require('node:path');
 function read(mode) {
-    execFileSync(path.join(__dirname, 'Waterworld.exe'), ['--test','night','settle',mode],
+    execFileSync(path.resolve(process.argv[2] || path.join(__dirname, 'Waterworld.exe')), ['--test','night','settle',mode],
         {cwd:__dirname, windowsHide:true});
     return fs.readFileSync(path.join(__dirname, 'preview.bmp')).subarray(54);
 }
@@ -25,4 +25,3 @@ function measure(mode){
 }
 const subtle=measure('default'),strong=measure('strong');
 if(!(subtle>0 && subtle<2 && strong>subtle)) throw Error('Unexpected response');
-

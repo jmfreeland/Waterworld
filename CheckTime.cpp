@@ -40,6 +40,130 @@ void verifyClocks(){
     scene=initial;flight=originalFlight;skyClock=initialClock;
     puts("1800 frames passed. Clock wrap, weather speeds, camera and wave spectrum verified.");
 }
+void verifyBreakers(){
+    Flight original=flight;
+    Scene initial=scene;
+    SkyClock saved=skyClock;
+    scene.width=1280;scene.height=720;
+    wavePanel.toggle();
+    auto drag=[&](int row,int x){
+        if(!wavePanel.click(40+x,114+row*60)||wavePanel.dragging!=row)throw E_FAIL;
+        wavePanel.dragging=-1;
+    };
+    drag(0,296);drag(1,296);drag(2,0);drag(3,296);
+    if(flight.height!=2.5f||flight.variation!=1||flight.frequency||flight.breaking!=1)throw E_FAIL;
+    for(int i=0;i<450;i++)update(frameSeconds);
+    if(scene.surf.z!=0)throw E_FAIL;
+    wavePanel.click(120,350);
+    if(scene.packet[0].w<=0)throw E_FAIL;
+    float minStep=1,flatStep=1;
+    auto wave=scene.packet[0];wave.x=4;
+    for(int i=-60;i<60;i++){
+        float u=wave.z*2+.1f*i;
+        float folded=.1f+packetProfile(u+.1f,0,wave,1).x-packetProfile(u,0,wave,1).x;
+        float rounded=.1f+packetProfile(u+.1f,0,wave,0).x-packetProfile(u,0,wave,0).x;
+        minStep=std::min(minStep,folded);flatStep=std::min(flatStep,rounded);
+    }
+    if(minStep>=0||flatStep<=0)throw E_FAIL;
+    wavePanel.click(280,350);
+    wavePanel.click(81,402);wavePanel.click(250,402);
+    if(flight.lifeMode!=2||detail.automatic)throw E_FAIL;
+    wavePanel.click(81,402);wavePanel.click(250,402);
+    if(flight.lifeMode!=0||!detail.automatic)throw E_FAIL;
+    wavePanel.click(81,402);
+    wavePanel.toggle();
+    if(wavePanel.mode!=WavePanel::Compact)throw E_FAIL;
+    if(wavePanel.click(120,291))throw E_FAIL;
+    for(int j=0;j<4;j++){
+        if(!wavePanel.click(16+18+80*j+64,108)||wavePanel.dragging!=j)throw E_FAIL;
+        wavePanel.dragging=-1;
+    }
+    if(flight.height!=2.5f||flight.variation!=1||flight.frequency!=4||flight.breaking!=1)throw E_FAIL;
+    wavePanel.click(305,35);
+    if(wavePanel.mode!=WavePanel::Hidden||wavePanel.click(120,35))throw E_FAIL;
+    wavePanel.toggleCompact();
+    wavePanel.click(218,35);
+    if(wavePanel.mode!=WavePanel::Full)throw E_FAIL;
+    wavePanel.toggleCompact();
+    if(wavePanel.mode!=WavePanel::Hidden)throw E_FAIL;
+    flight.resetWaves();
+    if(flight.height!=1||flight.frequency!=2||scene.packet[0].w!=0)throw E_FAIL;
+    scene=initial;flight=original;skyClock=saved;
+    flight.variation=flight.breaking=1;
+    flight.altitude=.86f;
+    flight.launch(true);
+    float maxY=-100,maxStep=0;
+    for(int i=0;i<600;i++){
+        float before=scene.y;
+        update(frameSeconds);
+        if(!std::isfinite(scene.y))throw E_FAIL;
+        if(i)maxStep=std::max(maxStep,fabsf(scene.y-before));
+        maxY=std::max(maxY,scene.y);
+    }
+    printf("Peak eye height %.2fm, largest step %.2fm at 30 Hz\n",maxY,maxStep);
+    if(maxY<4||scene.surf.z==0)throw E_FAIL;
+    scene=initial;flight=original;skyClock=saved;
+    flight.trackSchool();
+    for(int i=0;i<180;i++)update(frameSeconds);
+    if(!flight.tracking||scene.yaw<1||scene.pitch<.6f)throw E_FAIL;
+    flight.keys['W']=true;
+    update(frameSeconds);
+    if(flight.tracking)throw E_FAIL;
+    scene=initial;flight=original;skyClock=saved;
+    puts("Panel, manual set, automatic set, and overhanging profile passed.");
+}
+void verifyGuidedCamera(){
+    Flight saved=flight;
+    Scene start=scene;
+    SkyClock sky=skyClock;
+    for(int mode=0;mode<3;mode++){
+        if(mode==0)flight.toggleTour();
+        if(mode==1)flight.trackSchool();
+        if(mode==2)flight.orbitJelly();
+        for(int i=0;i<10;i++)update(frameSeconds);
+        float base=flight.altitude;
+        flight.look(.51f,-.14f);
+        flight.keys['E']=true;
+        for(int i=0;i<28;i++)update(frameSeconds);
+        flight.keys['E']=false;
+        for(int i=0;i<45;i++)update(frameSeconds);
+        float raised=flight.altitude;
+        if(!flight.guided()||raised<base+3||fabsf(scene.yaw-flight.pathYaw-.51f)>.001f||
+           fabsf(scene.pitch-flight.pathPitch+.14f)>.001f)throw E_FAIL;
+        for(int i=0;i<60;i++)update(frameSeconds);
+        if(fabsf(raised-flight.altitude)>.01f)throw E_FAIL;
+        flight.keys['Q']=true;
+        for(int i=0;i<18;i++)update(frameSeconds);
+        if(!flight.guided()||flight.altitude>raised-1)throw E_FAIL;
+        flight.keys['Q']=false;
+        flight.clearView();
+        update(frameSeconds);
+        if(flight.holdHeight||scene.yaw!=flight.pathYaw||scene.pitch!=flight.pathPitch)throw E_FAIL;
+        flight.keys['A']=true;
+        update(frameSeconds);
+        if(flight.guided())throw E_FAIL;
+        flight=saved;scene=start;skyClock=sky;
+    }
+    puts("All three guided cameras passed pan, rise, hold, descent, recenter and takeover.");
+}
+void verifyDetail(){
+    Scene initial=scene;
+    DetailControl probe;
+    probe.choose(4,true);
+    for(int i=0;i<72;i++)probe.observe(8);
+    if(probe.tier!=5)throw E_FAIL;
+    for(int i=0;i<4;i++)probe.observe(17);
+    if(probe.tier!=4)throw E_FAIL;
+    for(int i=0;i<100;i++)probe.observe(13);
+    if(probe.tier!=4)throw E_FAIL;
+    probe.choose(7,false);
+    for(int i=0;i<100;i++)probe.observe(30);
+    if(scene.samples!=8||probe.tier!=7)throw E_FAIL;
+    scene=initial;
+    puts("Adaptive quality, hysteresis and manual lock passed.");
+}
+bool breakers=false,marinePreview=false;
+const wchar_t* moviePath(){return marinePreview?L"MarineLife.mp4":breakers?L"Breakers.mp4":L"Evening.mp4";}
 void format(IMFMediaType* type,GUID subtype){
     check(type->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video));
     check(type->SetGUID(MF_MT_SUBTYPE,subtype));
@@ -50,7 +174,7 @@ void format(IMFMediaType* type,GUID subtype){
 }
 void film(){
     ComPtr<IMFSinkWriter> writer;
-    check(MFCreateSinkWriterFromURL(L"Evening.mp4",nullptr,nullptr,&writer));
+    check(MFCreateSinkWriterFromURL(moviePath(),nullptr,nullptr,&writer));
     ComPtr<IMFMediaType> input,output;
     check(MFCreateMediaType(&output));
     format(output.Get(),MFVideoFormat_H264);
@@ -77,7 +201,20 @@ void film(){
     ocean.resize(dev.Get(),width,height);
     scene.width=width;scene.height=height;scene.samples=8;
     skyClock.hour=16.75;skyClock.rate=0;skyClock.wind=2;
+    if(breakers){
+        skyClock.hour=16.85;skyClock.running=false;
+        flight.breaking=scene.surf.x=1;
+        flight.variation=1;flight.frequency=0;
+        flight.launch(true);
+        scene.x=24;scene.yaw=-1.02f;scene.pitch=.015f;scene.zoom=.94f;
+    }
+    if(marinePreview){
+        skyClock.hour=5.1;skyClock.running=false;
+        flight.height=scene.sea=.50f;flight.frequency=0;
+        flight.orbitJelly();detail.choose(7,false);
+    }
     for(int i=0;i<fps*15;i++){
+        if(marinePreview&&i==fps*9)flight.trackSchool();
         update(frameSeconds);
         ocean.draw(target.Get());
         ctx->CopyResource(copy.Get(),frame.Get());
@@ -103,7 +240,7 @@ void film(){
 }
 void verifyFilm(){
     ComPtr<IMFSourceReader> reader;
-    check(MFCreateSourceReaderFromURL(L"Evening.mp4",nullptr,&reader));
+    check(MFCreateSourceReaderFromURL(moviePath(),nullptr,&reader));
     ComPtr<IMFMediaType> type;
     check(MFCreateMediaType(&type));
     check(type->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video));
@@ -117,7 +254,7 @@ void verifyFilm(){
         check(reader->ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM,0,nullptr,&flags,&t,&sample));
         if(flags&MF_SOURCE_READERF_ENDOFSTREAM)break;
         if(!sample)continue;
-        if(frames%150==0 || frames==449){
+        if(frames%150==0 || frames==449 || ((breakers||marinePreview)&&frames%30==0)){
             ComPtr<IMFMediaBuffer> buffer;
             check(sample->ConvertToContiguousBuffer(&buffer));
             BYTE* data;
@@ -144,9 +281,14 @@ void verifyFilm(){
 }
 int main(int argc,char** argv)try{
     verifyClocks();
+    verifyBreakers();
+    verifyDetail();
+    verifyGuidedCamera();
     if(argc>1){
         check(CoInitializeEx(nullptr,COINIT_MULTITHREADED));check(MFStartup(MF_VERSION));
-        if(strcmp(argv[1],"--film")==0)film();
+        breakers=strcmp(argv[1],"--breakers")==0;
+        marinePreview=strcmp(argv[1],"--marine")==0;
+        if(breakers||marinePreview||strcmp(argv[1],"--film")==0)film();
         verifyFilm();
         check(MFShutdown());CoUninitialize();
     }
