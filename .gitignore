@@ -1,0 +1,5 @@
+build/
+*.exe
+preview.bmp
+*.lib
+*.exp
